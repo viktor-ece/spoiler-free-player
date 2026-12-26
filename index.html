@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spoiler-free player</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#111;color:#f4f4f4;font:16px/1.5 system-ui,sans-serif}
+#stage{position:relative;width:100%;height:100%;display:flex;flex-direction:column;background:#000}
+#frame{position:relative;flex:1;min-height:0;overflow:hidden;container-type:size}
+/* YouTube draws the title at the top edge and its logo at the bottom edge of the iframe.
+   The iframe is 140px taller than the frame on both sides, so those edges are cut off, and
+   narrow enough that the 16:9 picture, centred in it, always fits inside the frame. */
+#frame iframe{position:absolute;top:-140px;left:50%;translate:-50% 0;width:min(100cqw,177.77cqh);height:calc(100% + 280px);border:0}
+#cover{position:absolute;inset:0;z-index:2;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;background:#111;text-align:center}
+#shield{position:absolute;inset:0;z-index:1}
+[hidden]{display:none!important}
+a{color:#ffd800;padding:12px}
+#cover p{margin:0;max-width:34ch}
+button{min-width:52px;min-height:48px;padding:0 14px;border:0;border-radius:8px;background:#2c2c2c;color:inherit;font:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid #ffd800;outline-offset:2px}
+#big{padding:0 30px;background:#ffd800;color:#111;font-weight:700}
+#bar{display:flex;gap:8px;justify-content:center;padding:8px;background:#111}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="frame">
+    <div id="video"></div>
+    <div id="shield"></div>
+    <div id="cover"><p id="msg" role="status">Loading…</p><button id="big" hidden>Play</button><a id="yt" hidden>Open YouTube anyway</a></div>
+  </div>
+  <div id="bar">
+    <button id="back" aria-label="Back 10 seconds">−10s</button>
+    <button id="toggle">Play</button>
+    <button id="fwd" aria-label="Forward 10 seconds">+10s</button>
+    <button id="full">Full screen</button>
+  </div>
+</div>
+<script>
+{
+  // YouTube shows the title (often with the score) and related videos around a video.
+  // The title is cropped by the CSS above; the cover hides everything else whenever the
+  // video is not actually playing.
+  const $ = id => document.getElementById(id);
+  const id = location.hash.slice(1);
+  const END_GAP = 1.5; // stop just before the end screen
+  let player, started = false;
+
+  const cover = (text, label) => {
+    $('msg').textContent = text;
+    $('big').hidden = !label;
+    $('big').textContent = label || '';
+    $('cover').hidden = false;
+    $('toggle').textContent = 'Play';
+  };
+  const reveal = () => { $('cover').hidden = true; $('toggle').textContent = 'Pause'; };
+
+  const toggle = () => {
+    if (!player?.getPlayerState) return;
+    if (player.getPlayerState() === 1) { cover('Paused', 'Resume'); player.pauseVideo(); }
+    else { cover('Loading…'); player.playVideo(); }
+  };
+  const jump = by => { if (started) player.seekTo(Math.max(0, player.getCurrentTime() + by), true); };
+
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player('video', {
+      host: 'https://www.youtube-nocookie.com',
+      videoId: id,
+      playerVars: { controls: 0, disablekb: 1, fs: 0, rel: 0, playsinline: 1, iv_load_policy: 3 },
+      events: {
+        onReady: () => cover('Nothing here gives the result away.', 'Play'),
+        onStateChange: e => {
+          if (e.data === 1) { started = true; reveal(); }
+          else if (e.data === 0) { started = false; cover('That was it.', 'Watch again'); }
+          else if (e.data === 2 && started) cover('Paused', 'Resume');
+        },
+        onError: () => {
+          cover('This broadcaster only allows playback on YouTube, and the YouTube page shows the score.');
+          $('yt').href = 'https://www.youtube.com/watch?v=' + id;
+          $('yt').hidden = false;
+          $('bar').hidden = true;
+        },
+      },
+    });
+    setInterval(() => {
+      if (!started || player.getPlayerState() !== 1) return;
+      const length = player.getDuration();
+      if (length && player.getCurrentTime() > length - END_GAP) {
+        cover('That was it.', 'Watch again');
+        started = false;
+        player.pauseVideo();
+        player.seekTo(0, true);
+      }
+    }, 250);
+  };
+
+  $('big').onclick = $('toggle').onclick = $('shield').onclick = toggle;
+  $('back').onclick = () => jump(-10);
+  $('fwd').onclick = () => jump(10);
+  $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('stage').requestFullscreen?.().catch(() => {});
+  window.addEventListener('hashchange', () => location.reload());
+
+  if (/^[\w-]{11}$/.test(id)) {
+    const api = document.createElement('script');
+    api.src = 'https://www.youtube.com/iframe_api';
+    api.onerror = () => cover('YouTube could not be reached.');
+    document.head.append(api);
+  } else cover('Open this page from a highlights link.');
+}
+</script>
+</body>
+</html>
